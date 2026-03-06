@@ -6,7 +6,6 @@ Streamlit app that displays YouTube channel metrics from Google Sheets
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-import plotly.graph_objects as go
 from datetime import datetime
 
 # Page config
@@ -17,54 +16,11 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# Custom CSS for dark theme matching the report style
+# Custom CSS
 st.markdown("""
 <style>
     .stApp {
         background-color: #0f0f0f;
-    }
-    .metric-card {
-        background: linear-gradient(135deg, #1a3a2a 0%, #0d1f15 100%);
-        border: 1px solid #2d5a3d;
-        border-radius: 12px;
-        padding: 20px;
-        text-align: center;
-    }
-    .metric-value {
-        font-size: 36px;
-        font-weight: 700;
-        color: #fff;
-    }
-    .metric-label {
-        font-size: 14px;
-        color: #888;
-        margin-top: 5px;
-    }
-    .health-card {
-        background: linear-gradient(135deg, #2a1a3a 0%, #150d1f 100%);
-        border: 1px solid #4a2d6a;
-        border-radius: 12px;
-        padding: 20px;
-    }
-    .pillar-card {
-        background: linear-gradient(135deg, #1a2a3a 0%, #2a1a3a 100%);
-        border: 1px solid #3a4a5a;
-        border-radius: 12px;
-        padding: 20px;
-    }
-    .action-card {
-        background: #1a1a1a;
-        border: 1px solid #333;
-        border-radius: 12px;
-        padding: 20px;
-    }
-    .red-flag {
-        background: linear-gradient(135deg, #3a2a1a 0%, #2a1a0a 100%);
-        border: 1px solid #6a4a2a;
-        border-radius: 8px;
-        padding: 12px;
-        color: #f87171;
-        margin-bottom: 8px;
     }
     h1, h2, h3 {
         color: #fff !important;
@@ -75,229 +31,207 @@ st.markdown("""
     .stMetric [data-testid="stMetricValue"] {
         color: #fff !important;
     }
+    .video-card {
+        background: #1a1a1a;
+        border: 1px solid #333;
+        border-radius: 8px;
+        padding: 12px;
+        margin-bottom: 8px;
+    }
 </style>
 """, unsafe_allow_html=True)
 
-# Google Sheet URL (public CSV export)
+# Google Sheet URLs - specify gid for each tab
 SHEET_ID = "1B_JLv2hwTX3icWCwyb0S_keAKpsEFUUk5OqXnCQom8o"
-SHEET_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv"
+OVERVIEW_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=overview"
+VIDEOS_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Videos"
 
-@st.cache_data(ttl=300)  # Cache for 5 minutes
-def load_data():
-    """Load data from Google Sheets"""
+@st.cache_data(ttl=300)
+def load_overview():
+    """Load overview data from Google Sheets"""
     try:
-        df = pd.read_csv(SHEET_URL)
-        df['Date'] = pd.to_datetime(df['Date'])
-        return df.sort_values('Date', ascending=False)
+        df = pd.read_csv(OVERVIEW_URL)
+        # Clean column names
+        df.columns = df.columns.str.strip()
+        if 'Date' in df.columns:
+            df['Date'] = pd.to_datetime(df['Date'], errors='coerce')
+        return df.sort_values('Date', ascending=False) if 'Date' in df.columns else df
     except Exception as e:
-        st.error(f"Failed to load data: {e}")
+        st.error(f"Failed to load overview data: {e}")
         return pd.DataFrame()
 
-# Load data
-df = load_data()
-
-if df.empty:
-    st.warning("No data yet. Run the YouTube Strategy Report workflow to populate data.")
-    st.stop()
-
-# Get latest row
-latest = df.iloc[0]
+@st.cache_data(ttl=300)
+def load_videos():
+    """Load video data from Google Sheets"""
+    try:
+        df = pd.read_csv(VIDEOS_URL)
+        df.columns = df.columns.str.strip()
+        return df.sort_values('Views', ascending=False) if 'Views' in df.columns else df
+    except Exception as e:
+        st.error(f"Failed to load video data: {e}")
+        return pd.DataFrame()
 
 # Header
-st.title("📊 YouTube Strategy Dashboard")
-st.caption(f"Last updated: {latest['Date'].strftime('%B %d, %Y')}")
+st.title("YouTube Strategy Dashboard")
 
-# Top metrics row
-col1, col2, col3, col4, col5 = st.columns(5)
+# Tab selection
+tab1, tab2 = st.tabs(["Overview", "Videos"])
 
-with col1:
-    st.metric(
-        label="Subscribers",
-        value=f"{latest['Subscribers']:,}",
-        delta=int(latest['Subscribers'] - df.iloc[1]['Subscribers']) if len(df) > 1 else None
-    )
+with tab1:
+    df = load_overview()
 
-with col2:
-    st.metric(
-        label="Total Views",
-        value=f"{latest['Total_Views']:,}",
-        delta=int(latest['Total_Views'] - df.iloc[1]['Total_Views']) if len(df) > 1 else None
-    )
-
-with col3:
-    st.metric(
-        label="Videos",
-        value=latest['Video_Count'],
-        delta=int(latest['Video_Count'] - df.iloc[1]['Video_Count']) if len(df) > 1 else None
-    )
-
-with col4:
-    st.metric(
-        label="Avg Views",
-        value=f"{latest['Avg_Views']:,}"
-    )
-
-with col5:
-    health = latest['Health_Score']
-    color = "🟢" if health >= 70 else "🟡" if health >= 40 else "🔴"
-    st.metric(
-        label="Health Score",
-        value=f"{color} {health}%",
-        delta=int(latest['Health_Score'] - df.iloc[1]['Health_Score']) if len(df) > 1 else None
-    )
-
-st.divider()
-
-# Charts row
-col1, col2 = st.columns(2)
-
-with col1:
-    st.subheader("📈 Subscriber Growth")
-    if len(df) > 1:
-        fig = px.line(
-            df.sort_values('Date'),
-            x='Date',
-            y='Subscribers',
-            markers=True
-        )
-        fig.update_layout(
-            plot_bgcolor='rgba(0,0,0,0)',
-            paper_bgcolor='rgba(0,0,0,0)',
-            font_color='#888',
-            xaxis=dict(gridcolor='#333'),
-            yaxis=dict(gridcolor='#333'),
-            showlegend=False
-        )
-        fig.update_traces(line_color='#4ade80', marker_color='#4ade80')
-        st.plotly_chart(fig, use_container_width=True)
+    if df.empty:
+        st.warning("No overview data yet. Make sure the Google Sheet is shared publicly and run the workflow.")
+        st.info("Sheet URL: https://docs.google.com/spreadsheets/d/1B_JLv2hwTX3icWCwyb0S_keAKpsEFUUk5OqXnCQom8o")
     else:
-        st.info("Need more data points for trend chart")
+        # Get latest row
+        latest = df.iloc[0]
 
-with col2:
-    st.subheader("💪 Health Score Trend")
-    if len(df) > 1:
-        fig = px.line(
-            df.sort_values('Date'),
-            x='Date',
-            y='Health_Score',
-            markers=True
-        )
-        fig.update_layout(
-            plot_bgcolor='rgba(0,0,0,0)',
-            paper_bgcolor='rgba(0,0,0,0)',
-            font_color='#888',
-            xaxis=dict(gridcolor='#333'),
-            yaxis=dict(gridcolor='#333', range=[0, 100]),
-            showlegend=False
-        )
-        fig.update_traces(line_color='#c084fc', marker_color='#c084fc')
-        st.plotly_chart(fig, use_container_width=True)
-    else:
-        st.info("Need more data points for trend chart")
+        st.caption(f"Last updated: {latest.get('Date', 'N/A')}")
 
-# Content Pillars
-st.subheader("🎯 Content Pillar Distribution")
-col1, col2, col3 = st.columns(3)
+        # Top metrics row
+        col1, col2, col3, col4, col5 = st.columns(5)
 
-with col1:
-    st.markdown(f"""
-    <div style="background: linear-gradient(135deg, #1a3a2a 0%, #0d1f15 100%);
-                border-radius: 12px; padding: 20px; text-align: center;">
-        <div style="font-size: 32px; font-weight: 700; color: #4ade80;">{latest['Sovereignty_Pct']}%</div>
-        <div style="color: #888; margin-top: 5px;">Sovereignty</div>
-    </div>
-    """, unsafe_allow_html=True)
+        with col1:
+            val = latest.get('Subscribers', 0)
+            st.metric(label="Subscribers", value=f"{int(val):,}" if pd.notna(val) else "N/A")
 
-with col2:
-    st.markdown(f"""
-    <div style="background: linear-gradient(135deg, #1a2a3a 0%, #0d1520 100%);
-                border-radius: 12px; padding: 20px; text-align: center;">
-        <div style="font-size: 32px; font-weight: 700; color: #60a5fa;">{latest['Vocation_Pct']}%</div>
-        <div style="color: #888; margin-top: 5px;">Vocation</div>
-    </div>
-    """, unsafe_allow_html=True)
+        with col2:
+            val = latest.get('Total_Views', 0)
+            st.metric(label="Total Views", value=f"{int(val):,}" if pd.notna(val) else "N/A")
 
-with col3:
-    st.markdown(f"""
-    <div style="background: linear-gradient(135deg, #2a1a3a 0%, #150d1f 100%);
-                border-radius: 12px; padding: 20px; text-align: center;">
-        <div style="font-size: 32px; font-weight: 700; color: #c084fc;">{latest['Community_Pct']}%</div>
-        <div style="color: #888; margin-top: 5px;">Community</div>
-    </div>
-    """, unsafe_allow_html=True)
+        with col3:
+            val = latest.get('Video_Count', 0)
+            st.metric(label="Videos", value=int(val) if pd.notna(val) else "N/A")
 
-st.divider()
+        with col4:
+            val = latest.get('Avg_Views', 0)
+            st.metric(label="Avg Views", value=f"{int(val):,}" if pd.notna(val) else "N/A")
 
-# Action items and insights
-col1, col2 = st.columns(2)
+        with col5:
+            health = latest.get('Health_Score', 0)
+            if pd.notna(health):
+                color = "🟢" if health >= 70 else "🟡" if health >= 40 else "🔴"
+                st.metric(label="Health Score", value=f"{color} {int(health)}%")
+            else:
+                st.metric(label="Health Score", value="N/A")
 
-with col1:
-    st.subheader("🚨 Red Flags")
-    red_flags = latest.get('Red_Flags', 'None')
-    if red_flags and red_flags != 'None':
-        for flag in str(red_flags).split(';'):
+        st.divider()
+
+        # Content Pillars
+        st.subheader("Content Pillar Distribution")
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            val = latest.get('Sovereignty_Pct', 0)
             st.markdown(f"""
-            <div class="red-flag">⚠️ {flag.strip()}</div>
+            <div style="background: linear-gradient(135deg, #1a3a2a 0%, #0d1f15 100%);
+                        border-radius: 12px; padding: 20px; text-align: center;">
+                <div style="font-size: 32px; font-weight: 700; color: #4ade80;">{int(val) if pd.notna(val) else 0}%</div>
+                <div style="color: #888; margin-top: 5px;">Sovereignty</div>
+            </div>
             """, unsafe_allow_html=True)
+
+        with col2:
+            val = latest.get('Vocation_Pct', 0)
+            st.markdown(f"""
+            <div style="background: linear-gradient(135deg, #1a2a3a 0%, #0d1520 100%);
+                        border-radius: 12px; padding: 20px; text-align: center;">
+                <div style="font-size: 32px; font-weight: 700; color: #60a5fa;">{int(val) if pd.notna(val) else 0}%</div>
+                <div style="color: #888; margin-top: 5px;">Vocation</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        with col3:
+            val = latest.get('Community_Pct', 0)
+            st.markdown(f"""
+            <div style="background: linear-gradient(135deg, #2a1a3a 0%, #150d1f 100%);
+                        border-radius: 12px; padding: 20px; text-align: center;">
+                <div style="font-size: 32px; font-weight: 700; color: #c084fc;">{int(val) if pd.notna(val) else 0}%</div>
+                <div style="color: #888; margin-top: 5px;">Community</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        st.divider()
+
+        # Action items
+        col1, col2 = st.columns(2)
+
+        with col1:
+            st.subheader("Red Flags")
+            red_flags = latest.get('Red_Flags', 'None')
+            if pd.notna(red_flags) and red_flags != 'None':
+                for flag in str(red_flags).split(';'):
+                    if flag.strip():
+                        st.error(flag.strip())
+            else:
+                st.success("No red flags - channel is on track!")
+
+        with col2:
+            st.subheader("Top Action Item")
+            action = latest.get('Top_Action', '')
+            if pd.notna(action) and action:
+                st.info(action)
+            else:
+                st.write("No action items")
+
+        # Insights
+        st.subheader("Latest Insights")
+        col1, col2 = st.columns(2)
+
+        with col1:
+            st.markdown("**Top Performing Video**")
+            top_video = latest.get('Top_Video', 'N/A')
+            st.write(f"🏆 {top_video if pd.notna(top_video) else 'N/A'}")
+
+        with col2:
+            st.markdown("**Suggested Next Video**")
+            next_idea = latest.get('Next_Video_Idea', 'N/A')
+            st.write(f"🎬 {next_idea if pd.notna(next_idea) else 'N/A'}")
+
+        # Raw data
+        with st.expander("Raw Overview Data"):
+            st.dataframe(df, use_container_width=True)
+
+with tab2:
+    videos_df = load_videos()
+
+    if videos_df.empty:
+        st.warning("No video data yet. Run the workflow to populate video data.")
     else:
-        st.success("No red flags - channel is on track!")
+        st.subheader(f"All Videos ({len(videos_df)} total)")
 
-with col2:
-    st.subheader("✅ Top Action Item")
-    action = latest.get('Top_Action', '')
-    if action:
-        st.info(action)
-    else:
-        st.write("No action items")
+        # Summary metrics
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.metric("Total Views", f"{videos_df['Views'].sum():,}" if 'Views' in videos_df.columns else "N/A")
+        with col2:
+            st.metric("Total Likes", f"{videos_df['Likes'].sum():,}" if 'Likes' in videos_df.columns else "N/A")
+        with col3:
+            st.metric("Total Comments", f"{videos_df['Comments'].sum():,}" if 'Comments' in videos_df.columns else "N/A")
+        with col4:
+            avg_eng = videos_df['Engagement_Rate'].mean() if 'Engagement_Rate' in videos_df.columns else 0
+            st.metric("Avg Engagement", f"{avg_eng:.2f}%")
 
-# Latest insights
-st.subheader("💡 Latest Insights")
-col1, col2 = st.columns(2)
+        st.divider()
 
-with col1:
-    st.markdown("**Top Performing Video**")
-    top_video = latest.get('Top_Video', 'N/A')
-    st.write(f"🏆 {top_video}")
+        # Video list
+        for _, video in videos_df.iterrows():
+            with st.container():
+                col1, col2 = st.columns([3, 1])
+                with col1:
+                    title = video.get('Title', 'Untitled')
+                    url = video.get('URL', '#')
+                    st.markdown(f"**[{title}]({url})**")
+                    st.caption(f"Published: {video.get('Published', 'N/A')}")
+                with col2:
+                    st.write(f"👁 {video.get('Views', 0):,}")
+                    st.write(f"👍 {video.get('Likes', 0)} | 💬 {video.get('Comments', 0)}")
+                st.divider()
 
-with col2:
-    st.markdown("**Suggested Next Video**")
-    next_idea = latest.get('Next_Video_Idea', 'N/A')
-    st.write(f"🎬 {next_idea}")
-
-# Engagement rate over time
-if len(df) > 1:
-    st.subheader("📊 Engagement Rate Trend")
-    fig = px.bar(
-        df.sort_values('Date'),
-        x='Date',
-        y='Engagement_Rate',
-        color='Engagement_Rate',
-        color_continuous_scale=['#f87171', '#facc15', '#4ade80']
-    )
-    fig.update_layout(
-        plot_bgcolor='rgba(0,0,0,0)',
-        paper_bgcolor='rgba(0,0,0,0)',
-        font_color='#888',
-        xaxis=dict(gridcolor='#333'),
-        yaxis=dict(gridcolor='#333'),
-        showlegend=False,
-        coloraxis_showscale=False
-    )
-    st.plotly_chart(fig, use_container_width=True)
-
-# Historical data table
-with st.expander("📋 Historical Data"):
-    st.dataframe(
-        df.style.format({
-            'Subscribers': '{:,}',
-            'Total_Views': '{:,}',
-            'Avg_Views': '{:,}',
-            'Health_Score': '{:.0f}%',
-            'Engagement_Rate': '{:.2f}%'
-        }),
-        use_container_width=True
-    )
+        # Raw data
+        with st.expander("Raw Video Data"):
+            st.dataframe(videos_df, use_container_width=True)
 
 # Footer
-st.divider()
-st.caption("Dashboard powered by YouTube Strategy Report System • Data refreshes every 5 minutes")
+st.caption("Dashboard powered by YouTube Strategy Report System")
